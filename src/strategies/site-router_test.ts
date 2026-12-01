@@ -14,7 +14,14 @@ function assertEquals(actual: unknown, expected: unknown): void {
 Deno.test("LinuxDo avoids the generic direct route", () => {
     assertEquals(getSiteRoute("https://linux.do/t/topic/2866745"), {
         primary: ["bingbot", "googlebot"],
-        fallback: ["jina", "exa"],
+        fallback: ["jina", "parallel", "exa"],
+    });
+});
+
+Deno.test("Unknown domain uses typography-first fallback priority", () => {
+    assertEquals(getSiteRoute("https://www.apartmenttherapy.com/example-article"), {
+        primary: ["direct", "bingbot", "googlebot"],
+        fallback: ["jina", "parallel", "exa"],
     });
 });
 

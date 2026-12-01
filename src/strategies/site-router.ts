@@ -15,6 +15,7 @@ export type RoutedStrategy =
     | "facebookbot"
     | "bingbot"
     | "google-referer"
+    | "parallel"
     | "exa"
     | "jina";
 
@@ -101,7 +102,7 @@ export function getSiteRoute(url: string): SiteRoute {
     try {
         hostname = new URL(url).hostname.toLowerCase();
     } catch {
-        return { primary: ["direct"], fallback: ["exa", "jina"] };
+        return { primary: ["direct"], fallback: ["jina", "parallel", "exa"] };
     }
 
     // LinuxDo deliberately injects an anti-AI instruction block into the
@@ -110,45 +111,44 @@ export function getSiteRoute(url: string): SiteRoute {
     // topic body. Search-engine crawler variants currently expose the actual
     // Discourse post, so never let `direct` win this domain's primary race.
     if (matchesDomain(hostname, "linux.do")) {
-        return { primary: ["bingbot", "googlebot"], fallback: ["jina", "exa"] };
+        return { primary: ["bingbot", "googlebot"], fallback: ["jina", "parallel", "exa"] };
     }
 
     // Reuters rejects ordinary data-center HTTP clients but accepts a request
     // with a genuine Chrome TLS/HTTP2 fingerprint. Prefer that low-cost path
     // before the syndicated-copy recovery below.
     if (matchesDomain(hostname, "reuters.com")) {
-        return { primary: ["wreq"], fallback: ["exa", "jina"] };
+        return { primary: ["wreq"], fallback: ["jina", "parallel", "exa"] };
     }
 
     // BPC custom User-Agent rules expose deliberate alternate publisher views.
     // This is a verified full-text win for Economist and Haaretz and avoids
     // wasting requests on known blocked/truncated public variants.
     if (hasBpcCustomUserAgentProfile(url)) {
-        return { primary: ["bpc"], fallback: ["exa", "jina"] };
+        return { primary: ["bpc"], fallback: ["jina", "parallel", "exa"] };
     }
 
     if (matchesAny(hostname, WREQ_DOMAINS)) {
-        return { primary: ["direct", "wreq"], fallback: ["exa", "jina"] };
+        return { primary: ["direct", "wreq"], fallback: ["jina", "parallel", "exa"] };
     }
 
     if (matchesAny(hostname, GOOGLE_REFERER_DOMAINS)) {
-        return { primary: ["direct", "google-referer"], fallback: ["exa", "jina"] };
+        return { primary: ["direct", "google-referer"], fallback: ["jina", "parallel", "exa"] };
     }
 
     if (matchesAny(hostname, FACEBOOKBOT_DOMAINS)) {
-        return { primary: ["direct", "facebookbot"], fallback: ["exa", "jina"] };
+        return { primary: ["direct", "facebookbot"], fallback: ["jina", "parallel", "exa"] };
     }
 
     if (matchesAny(hostname, GOOGLEBOT_DOMAINS)) {
-        return { primary: ["direct", "googlebot"], fallback: ["exa", "jina"] };
+        return { primary: ["direct", "googlebot"], fallback: ["jina", "parallel", "exa"] };
     }
 
-    // Unknown sites keep a small generic race. Only after that fails do two
-    // higher-cost reader services race, replacing the older four-service
-    // cascade while covering complementary failure modes.
+    // Unknown sites keep a small generic race. Only after that fails do the
+    // external reader services run in typography-first priority order.
     return {
         primary: ["direct", "bingbot", "googlebot"],
-        fallback: ["exa", "jina"],
+        fallback: ["jina", "parallel", "exa"],
     };
 }
 

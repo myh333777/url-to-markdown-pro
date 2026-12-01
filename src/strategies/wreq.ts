@@ -1,6 +1,6 @@
 import type { FetchResult } from "./googlebot.ts";
 
-const WREQ_TIMEOUT_MS = 5000;
+const WREQ_TIMEOUT_MS = 6500;
 const WREQ_MAX_CONCURRENCY = 6;
 
 let activeRequests = 0;

@@ -1,7 +1,7 @@
 {
   "tasks": {
-    "dev": "deno run --allow-net --allow-env=JINA_API_KEY,EXA_API_KEY --watch main.ts",
-    "mcp": "deno run --allow-net --allow-env=JINA_API_KEY,EXA_API_KEY mcp.ts"
+    "dev": "deno run --allow-net --allow-env=JINA_API_KEY,EXA_API_KEY,PARALLEL_API_KEY --watch main.ts",
+    "mcp": "deno run --allow-net --allow-env=JINA_API_KEY,EXA_API_KEY,PARALLEL_API_KEY mcp.ts"
   },
   "compilerOptions": {
     "strict": true
@@ -12,7 +12,8 @@
   "imports": {
     "@modelcontextprotocol/sdk/": "npm:@modelcontextprotocol/sdk@1.11.0/",
     "deno-dom": "https://deno.land/x/deno_dom@v0.1.49/deno-dom-wasm.ts",
-    "defuddle": "npm:defuddle@latest",
+    "defuddle/node": "npm:defuddle@0.19.13/node",
+    "linkedom": "npm:linkedom@0.18.15",
     "readability": "npm:@mozilla/readability@0.5.0",
     "turndown": "https://cdn.skypack.dev/turndown",
     "turndownPluginGfm": "https://cdn.skypack.dev/turndown-plugin-gfm",

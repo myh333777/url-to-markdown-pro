@@ -20,6 +20,7 @@ export { fetchWithExa } from "./exa.ts";
 export { fetchWithGoogleReferer } from "./google-referer.ts";
 export { fetchWithBpcProfile } from "./bpc.ts";
 export { fetchWithWreq } from "./wreq.ts";
+export { fetchWithParallel } from "./parallel.ts";
 
 import { fetchWithGooglebot, type FetchResult } from "./googlebot.ts";
 import { fetchFromArchive } from "./archive.ts";
@@ -28,6 +29,7 @@ import { fetchWithJina, type JinaResult } from "./jina.ts";
 import { fetchWithFacebookbot } from "./facebookbot.ts";
 import { fetchWithBingbot } from "./bingbot.ts";
 import { fetchWithExa } from "./exa.ts";
+import { fetchWithParallel } from "./parallel.ts";
 import { fetchWithGoogleReferer } from "./google-referer.ts";
 import { fetchWithBpcProfile, hasBpcRequestProfile } from "./bpc.ts";
 import { getSiteRoute } from "./site-router.ts";
@@ -35,7 +37,7 @@ import { decodeGoogleNewsUrl } from "./google-news-decoder.ts";
 
 import { decodeResponse, safeFetch } from "../utils.ts";
 
-export type Strategy = "direct" | "bpc" | "wreq" | "googlebot" | "facebookbot" | "bingbot" | "google-referer" | "archive" | "12ft" | "jina" | "exa" | "googlenews";
+export type Strategy = "direct" | "bpc" | "wreq" | "googlebot" | "facebookbot" | "bingbot" | "google-referer" | "archive" | "12ft" | "jina" | "parallel" | "exa" | "googlenews";
 
 export interface MultiStrategyResult {
     success: boolean;
@@ -57,9 +59,11 @@ async function decodeResponseWrapper(response: Response): Promise<string> {
 }
 
 const PRIMARY_HEDGE_DELAY_MS = 180;
-const FALLBACK_HEDGE_DELAY_MS = 180;
+const FALLBACK_STAGGER_MS = 150;
 const PRIMARY_TIMEOUT_MS = 7500;
-const FALLBACK_TIMEOUT_MS = 8000;
+const FALLBACK_TIMEOUT_MS = 12000;
+const PRIMARY_FALLBACK_GRACE_MS = 9500;
+const SECONDARY_FALLBACK_GRACE_MS = 2500;
 
 /**
  * Clean Jina/Exa output (remove metadata headers)
@@ -517,6 +521,8 @@ async function executeStrategy(
             }
             return result;
         }
+        case "parallel":
+            return await fetchWithParallel(url, signal);
         case "exa": {
             const result = await fetchWithExa(url, signal);
             if (result.success && result.markdown) {
@@ -688,6 +694,119 @@ async function fetchHedged(
 }
 
 /**
+ * Quality-first fallback execution: launches fallback strategies concurrently
+ * with a small stagger, but gives higher-priority typography providers (e.g. Jina)
+ * a grace window before settling on faster lower-priority backups (Parallel/Exa).
+ */
+async function fetchFallbackPriority(
+    url: string,
+    strategies: Strategy[],
+    attempts?: Array<{ strategy: Strategy; error?: string }>,
+): Promise<FetchResult | JinaResult | null> {
+    if (strategies.length === 0) return null;
+
+    return await new Promise((resolve) => {
+        const startedAt = Date.now();
+        const controllers = strategies.map(() => new AbortController());
+        const status: Array<"pending" | "success" | "failed"> = strategies.map(() => "pending");
+        const results: Array<FetchResult | JinaResult | null> = strategies.map(() => null);
+        const staggerTimers: number[] = [];
+        let graceTimer: number | undefined;
+        let graceDeadline = Number.POSITIVE_INFINITY;
+        let settled = false;
+
+        const bestAvailable = (): FetchResult | JinaResult | null => {
+            for (let i = 0; i < strategies.length; i += 1) {
+                if (status[i] === "success" && results[i]) return results[i];
+            }
+            return null;
+        };
+
+        const finish = (result: FetchResult | JinaResult | null) => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(overallTimer);
+            if (graceTimer !== undefined) clearTimeout(graceTimer);
+            for (const timer of staggerTimers) clearTimeout(timer);
+            for (const controller of controllers) controller.abort();
+            resolve(result);
+        };
+
+        const overallTimer = setTimeout(() => {
+            finish(bestAvailable());
+        }, FALLBACK_TIMEOUT_MS);
+
+        const evaluate = () => {
+            if (settled) return;
+
+            const firstUnfailed = status.findIndex((s) => s !== "failed");
+            if (firstUnfailed === -1) {
+                finish(null);
+                return;
+            }
+            if (status[firstUnfailed] === "success") {
+                console.log(`[Strategy:${strategies[firstUnfailed]}] Priority fallback success`);
+                finish(results[firstUnfailed]);
+                return;
+            }
+
+            const backup = bestAvailable();
+            if (!backup) return;
+
+            const targetDeadline = firstUnfailed === 0
+                ? startedAt + PRIMARY_FALLBACK_GRACE_MS
+                : Math.min(startedAt + FALLBACK_TIMEOUT_MS, Date.now() + SECONDARY_FALLBACK_GRACE_MS);
+
+            if (targetDeadline < graceDeadline) {
+                graceDeadline = targetDeadline;
+                if (graceTimer !== undefined) clearTimeout(graceTimer);
+                const delay = Math.max(0, graceDeadline - Date.now());
+                graceTimer = setTimeout(() => {
+                    graceTimer = undefined;
+                    const winner = bestAvailable();
+                    if (winner) {
+                        console.log(`[Strategy:${winner.strategy}] Grace-window fallback success`);
+                    }
+                    finish(winner);
+                }, delay);
+            }
+        };
+
+        strategies.forEach((strategy, index) => {
+            const launch = () => {
+                if (settled) return;
+                const signal = AbortSignal.any([
+                    controllers[index].signal,
+                    AbortSignal.timeout(FALLBACK_TIMEOUT_MS),
+                ]);
+                executeValidatedStrategy(url, strategy, signal, false)
+                    .then((result) => {
+                        if (settled) return;
+                        status[index] = "success";
+                        results[index] = result;
+                        evaluate();
+                    })
+                    .catch((error) => {
+                        if (settled) return;
+                        status[index] = "failed";
+                        if (!isAbortError(error)) {
+                            const message = error instanceof Error ? error.message : String(error);
+                            recordAttempt(attempts, strategy, message);
+                        }
+                        evaluate();
+                    });
+            };
+
+            if (index === 0) {
+                launch();
+            } else {
+                staggerTimers.push(setTimeout(launch, index * FALLBACK_STAGGER_MS));
+            }
+        });
+    });
+}
+
+/**
  * Multi-strategy fetch with parallel racing + sequential fallback
  */
 export async function fetchWithStrategies(
@@ -704,7 +823,7 @@ export async function fetchWithStrategies(
     if (strategy && strategy !== "custom" && strategy !== "auto") {
         console.log(`[Fetch] Using explicit strategy: ${strategy}`);
         const signal = AbortSignal.timeout(
-            ["wreq", "jina", "exa", "archive", "12ft"].includes(strategy)
+            ["wreq", "jina", "parallel", "exa", "archive", "12ft"].includes(strategy)
                 ? FALLBACK_TIMEOUT_MS
                 : PRIMARY_TIMEOUT_MS,
         );
@@ -798,7 +917,18 @@ export async function fetchWithStrategies(
         }
     }
 
-    // 2. One additional cheap crawler on misses. This recovers sites that
+    // 2. Universal browser-TLS recovery (wreq) before third-party text proxies.
+    // Returning raw HTML preserves full images, headings, links, and code blocks.
+    if (!route.primary.includes("wreq")) {
+        console.log(`[Fetch] Primary route failed; trying wreq TLS fingerprint`);
+        const wreqResult = await fetchHedged(url, ["wreq"], attempts, 0, PRIMARY_TIMEOUT_MS, false);
+        if (wreqResult?.success) {
+            console.log(`[Fetch] wreq recovery succeeded`);
+            return createResult(wreqResult, "wreq", attempts, startTime);
+        }
+    }
+
+    // 3. One additional cheap crawler on misses. This recovers sites that
     // selectively admit a social crawler without paying the cost on normal hits.
     if (!route.primary.includes("facebookbot")) {
         console.log(`[Fetch] Primary route failed; trying cheap secondary: facebookbot`);
@@ -809,16 +939,12 @@ export async function fetchWithStrategies(
         }
     }
 
-    // 3. Bounded two-provider fallback race. It runs only after the cheap
-    // strategies fail, retaining most of the latency savings of the lean path
-    // while avoiding systematic blind spots where Exa or Jina alone fails.
+    // 4. Typography-first external fallback (jina > parallel > exa).
     console.log(`[Fetch] Primary route failed; fallback: ${route.fallback.join(", ")}`);
-    const fallbackResult = await fetchHedged(
+    const fallbackResult = await fetchFallbackPriority(
         url,
         route.fallback as Strategy[],
         attempts,
-        FALLBACK_HEDGE_DELAY_MS,
-        FALLBACK_TIMEOUT_MS,
     );
 
     if (fallbackResult && fallbackResult.success) {

@@ -9,7 +9,7 @@ import {
     type FetchResponse,
 } from "../utils.ts";
 import type { Strategy } from "../strategies/mod.ts";
-import { supportsWreqUrl } from "../strategies/site-router.ts";
+import { extractMarkdownWithDefuddle } from "../defuddle-extractor.ts";
 import { extractFromJsonLd } from "../jsonld.ts";
 import {
     discoverPublisherMetadata,
@@ -314,29 +314,78 @@ export async function convertFetchedContent(
         preserveImages,
     );
     const jsonLd = extractFromJsonLd(fetchResult.html);
+    const jsonLdPlainLen = jsonLd ? stripMarkdown(jsonLd.content).length : 0;
+
+    let defuddleMarkdown = "";
+    let defuddleQuality = 0;
+    let defuddlePlainLen = 0;
+    let defuddleTitle = "";
+    let defuddleAuthor = "";
+    let defuddlePublishedAt = "";
+
+    const defuddleResult = await extractMarkdownWithDefuddle(fetchResult.html, {
+        preserveImages,
+        baseUrl: sourceUrl,
+    });
+    if (defuddleResult) {
+        const cleanedDefuddle = cleanExtractedMarkdown(defuddleResult.markdown, {
+            title: defuddleResult.title || metadata.title || jsonLd?.title,
+            author: defuddleResult.author || metadata.author || jsonLd?.author,
+            publishedAt: defuddleResult.publishedAt || metadata.publishedAt || jsonLd?.date,
+        });
+        defuddleMarkdown = withHeroImage(cleanedDefuddle.markdown, metadata.images, preserveImages);
+        defuddleQuality = assessContentQuality(defuddleMarkdown);
+        defuddlePlainLen = stripMarkdown(defuddleMarkdown).length;
+        defuddleTitle = cleanedDefuddle.title || defuddleResult.title || "";
+        defuddleAuthor = cleanedDefuddle.author || defuddleResult.author || "";
+        defuddlePublishedAt = cleanedDefuddle.publishedAt || defuddleResult.publishedAt || "";
+    }
 
     let readabilityMarkdown = "";
     let readabilityQuality = 0;
     let readabilityPlainLen = 0;
-    try {
-        const rawReadability = generateMarkdownText(fetchResult.html, preserveImages, sourceUrl);
-        const cleanedReadability = cleanExtractedMarkdown(rawReadability, {
-            title: metadata.title || jsonLd?.title,
-            author: metadata.author || jsonLd?.author,
-            publishedAt: metadata.publishedAt || jsonLd?.date,
-        });
-        readabilityMarkdown = withHeroImage(cleanedReadability.markdown, metadata.images, preserveImages);
-        readabilityQuality = assessContentQuality(readabilityMarkdown);
-        readabilityPlainLen = stripMarkdown(readabilityMarkdown).length;
-    } catch {
-        readabilityMarkdown = "";
-        readabilityQuality = 0;
-        readabilityPlainLen = 0;
+    const needsReadabilityFallback =
+        !defuddleMarkdown ||
+        defuddleQuality < 70 ||
+        (jsonLdPlainLen > 500 && defuddlePlainLen < jsonLdPlainLen * 0.7);
+
+    if (needsReadabilityFallback) {
+        try {
+            const rawReadability = generateMarkdownText(fetchResult.html, preserveImages, sourceUrl);
+            const cleanedReadability = cleanExtractedMarkdown(rawReadability, {
+                title: metadata.title || jsonLd?.title,
+                author: metadata.author || jsonLd?.author,
+                publishedAt: metadata.publishedAt || jsonLd?.date,
+            });
+            readabilityMarkdown = withHeroImage(cleanedReadability.markdown, metadata.images, preserveImages);
+            readabilityQuality = assessContentQuality(readabilityMarkdown);
+            readabilityPlainLen = stripMarkdown(readabilityMarkdown).length;
+        } catch {
+            readabilityMarkdown = "";
+            readabilityQuality = 0;
+            readabilityPlainLen = 0;
+        }
     }
 
-    const jsonLdPlainLen = jsonLd ? stripMarkdown(jsonLd.content).length : 0;
+    const preferReadability = Boolean(readabilityMarkdown) && (
+        !defuddleMarkdown ||
+        readabilityQuality > defuddleQuality ||
+        (readabilityQuality >= defuddleQuality && readabilityPlainLen > defuddlePlainLen * 1.35)
+    );
+    const domMarkdown = preferReadability ? readabilityMarkdown : defuddleMarkdown;
+    const domQuality = preferReadability ? readabilityQuality : defuddleQuality;
+    const domPlainLen = preferReadability ? readabilityPlainLen : defuddlePlainLen;
+
+    const domBodyParagraphs = domMarkdown
+        .split(/\n\s*\n/)
+        .filter((part) => stripMarkdown(part).length >= 40).length;
+    const jsonLdParagraphs = jsonLd
+        ? normalizeJsonLdBody(jsonLd.content).split(/\n\s*\n/).length
+        : 0;
     const shouldUseJsonLd = Boolean(jsonLd && jsonLd.content.length > 500) &&
-        (readabilityQuality < 30 || readabilityPlainLen < jsonLdPlainLen * 0.6);
+        (domQuality < 30 ||
+            domPlainLen < jsonLdPlainLen * 0.6 ||
+            (domBodyParagraphs <= 2 && jsonLdParagraphs >= 4));
 
     if (shouldUseJsonLd && jsonLd) {
         console.log(`[JSON-LD] Using structured data fallback for: ${sourceUrl}`);
@@ -344,17 +393,17 @@ export async function convertFetchedContent(
         if (jsonLd.author) rawJsonLdMarkdown += `*By ${jsonLd.author}*\n\n`;
         rawJsonLdMarkdown += normalizeJsonLdBody(jsonLd.content);
         const cleanedJsonLd = cleanExtractedMarkdown(rawJsonLdMarkdown, {
-            title: jsonLd.title || metadata.title,
-            author: jsonLd.author || metadata.author,
-            publishedAt: jsonLd.date || metadata.publishedAt,
+            title: jsonLd.title || metadata.title || defuddleTitle,
+            author: jsonLd.author || metadata.author || defuddleAuthor,
+            publishedAt: jsonLd.date || metadata.publishedAt || defuddlePublishedAt,
         });
         const markdown = withHeroImage(cleanedJsonLd.markdown, metadata.images, preserveImages);
         const quality = requireQuality(markdown);
 
         const enrichedMetadata: ArticleMetadata = {
-            title: jsonLd.title || metadata.title,
-            author: jsonLd.author || metadata.author,
-            publishedAt: jsonLd.date || metadata.publishedAt,
+            title: jsonLd.title || metadata.title || defuddleTitle,
+            author: jsonLd.author || metadata.author || defuddleAuthor,
+            publishedAt: jsonLd.date || metadata.publishedAt || defuddlePublishedAt,
             images: metadata.images,
         };
 
@@ -387,11 +436,11 @@ export async function convertFetchedContent(
         };
     }
 
-    const quality = requireQuality(readabilityMarkdown);
+    const quality = requireQuality(domMarkdown);
     const enrichedMetadata: ArticleMetadata = {
-        title: metadata.title || jsonLd?.title || "",
-        author: metadata.author || jsonLd?.author || "",
-        publishedAt: metadata.publishedAt || jsonLd?.date || "",
+        title: metadata.title || defuddleTitle || jsonLd?.title || "",
+        author: metadata.author || defuddleAuthor || jsonLd?.author || "",
+        publishedAt: metadata.publishedAt || defuddlePublishedAt || jsonLd?.date || "",
         images: metadata.images,
     };
 
@@ -399,7 +448,7 @@ export async function convertFetchedContent(
         return {
             quality,
             result: {
-                content: toJsonContent(originalUrl, sourceUrl, readabilityMarkdown, fetchResult.strategy, enrichedMetadata),
+                content: toJsonContent(originalUrl, sourceUrl, domMarkdown, fetchResult.strategy, enrichedMetadata),
                 strategy: fetchResult.strategy,
                 contentType: "application/json",
                 title: enrichedMetadata.title || undefined,
@@ -413,7 +462,7 @@ export async function convertFetchedContent(
     return {
         quality,
         result: {
-            content: readabilityMarkdown,
+            content: domMarkdown,
             strategy: fetchResult.strategy,
             contentType: "text/plain; charset=utf-8",
             title: enrichedMetadata.title || undefined,
@@ -488,9 +537,7 @@ async function performConversion(url: string, options: ConversionOptions, cacheK
 
         const rescueUrl = fetchResult.resolvedUrl || resolvedInputUrl;
         let rescued: { result: CacheEntry; quality: number } | null = null;
-        const rescueStrategies: Strategy[] = supportsWreqUrl(rescueUrl)
-            ? ["wreq", "jina", "exa"]
-            : ["jina", "exa"];
+        const rescueStrategies: Strategy[] = ["wreq", "jina", "parallel", "exa"];
         for (const rescueStrategy of rescueStrategies) {
             if (fetchResult.strategy === rescueStrategy) continue;
             const rescueStartedAt = Date.now();

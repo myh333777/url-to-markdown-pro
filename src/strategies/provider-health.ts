@@ -1,10 +1,13 @@
 // Provider-level failures must not be retried for every article. This is an
 // isolate-local circuit breaker, not a distributed quota or a per-site bypass.
-export type Provider = 'jina' | 'archive';
+export type Provider = 'jina' | 'archive' | 'parallel';
 type Observation = { status: number; until: number; at: number };
 const observations = new Map<Provider, Observation>();
 export function configuredJinaKey(): string {
   try { return Deno.env.get('JINA_API_KEY')?.trim() || ''; } catch { return ''; }
+}
+export function configuredParallelKey(): string {
+  try { return Deno.env.get('PARALLEL_API_KEY')?.trim() || ''; } catch { return ''; }
 }
 export function retryDelay(value: string | null, now = Date.now()): number {
   const seconds = value && /^\d+$/.test(value.trim()) ? Number(value) : NaN;
@@ -30,7 +33,7 @@ export function providerCooldown(provider: Provider): string | null {
 }
 export function providerHealth(): Record<Provider, { state: string; lastStatus: number | null; retryAfterSeconds: number; authenticated?: boolean }> {
   const result = {} as ReturnType<typeof providerHealth>;
-  for (const provider of ['jina', 'archive'] as const) {
+  for (const provider of ['jina', 'archive', 'parallel'] as const) {
     const row = observations.get(provider);
     const retryAfterSeconds = Math.max(0, Math.ceil(((row?.until || 0) - Date.now()) / 1000));
     result[provider] = {
@@ -38,6 +41,7 @@ export function providerHealth(): Record<Provider, { state: string; lastStatus: 
         : row.status >= 200 && row.status < 300 ? 'last_request_ok' : 'retry_available',
       lastStatus: row?.status ?? null, retryAfterSeconds,
       ...(provider === 'jina' ? { authenticated: Boolean(configuredJinaKey()) } : {}),
+      ...(provider === 'parallel' ? { authenticated: Boolean(configuredParallelKey()) } : {}),
     };
   }
   return result;
