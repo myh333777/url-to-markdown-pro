@@ -3,10 +3,12 @@ import {
     type Strategy,
     type MultiStrategyResult
 } from "./strategies/mod.ts";
+import { validateArticleUrl } from "./core/conversion-error.ts";
 
 const MAX_HOSTNAME_LENGTH = 20;
 const MAX_PATHNAME_LENGTH = 30;
 const MAX_SIZE = 5 * 1024 * 1024; // 5 MB limit
+export const MAX_RESPONSE_BYTES = MAX_SIZE;
 
 /**
  * Generate filename from URL
@@ -83,10 +85,81 @@ export interface FetchResponse {
 }
 
 /**
+ * Read a response body up to `maxBytes`, aborting oversized streams before OOM.
+ */
+export async function readResponseBytesWithLimit(
+    response: Response,
+    maxBytes = MAX_SIZE,
+): Promise<Uint8Array<ArrayBuffer>> {
+    const declaredLength = Number(response.headers.get("content-length") || 0);
+    if (Number.isFinite(declaredLength) && declaredLength > maxBytes) {
+        await response.body?.cancel().catch(() => {});
+        throw new Error(`Response exceeds size limit (${maxBytes} bytes)`);
+    }
+    if (!response.body) return new Uint8Array(new ArrayBuffer(0));
+
+    const reader = response.body.getReader();
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    try {
+        while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            total += value.byteLength;
+            if (total > maxBytes) {
+                await reader.cancel("Response exceeds size limit").catch(() => {});
+                throw new Error(`Response exceeds size limit (${maxBytes} bytes)`);
+            }
+            chunks.push(value);
+        }
+    } finally {
+        reader.releaseLock();
+    }
+
+    const result = new Uint8Array(new ArrayBuffer(total));
+    let offset = 0;
+    for (const chunk of chunks) {
+        result.set(chunk, offset);
+        offset += chunk.byteLength;
+    }
+    return result;
+}
+
+/**
+ * Fetch an external URL while validating every redirect hop against private hosts.
+ */
+export async function safeFetch(
+    inputUrl: string | URL,
+    init: RequestInit = {},
+    maxRedirects = 5,
+): Promise<{ response: Response; finalUrl: string }> {
+    let currentUrl = validateArticleUrl(typeof inputUrl === "string" ? inputUrl : inputUrl.toString());
+    for (let redirectCount = 0; redirectCount <= maxRedirects; redirectCount += 1) {
+        const response = await fetch(currentUrl, {
+            ...init,
+            redirect: "manual",
+        });
+        if (![301, 302, 303, 307, 308].includes(response.status)) {
+            return { response, finalUrl: currentUrl.toString() };
+        }
+        const location = response.headers.get("location");
+        if (!location) {
+            return { response, finalUrl: currentUrl.toString() };
+        }
+        await response.body?.cancel().catch(() => {});
+        if (redirectCount === maxRedirects) {
+            throw new Error("Too many redirects");
+        }
+        currentUrl = validateArticleUrl(location, currentUrl);
+    }
+    throw new Error("Redirect resolution failed");
+}
+
+/**
  * Helper to decode response, handling GBK/GB2312 if detected
  */
 export async function decodeResponse(response: Response): Promise<string> {
-    const buffer = await response.arrayBuffer();
+    const buffer = await readResponseBytesWithLimit(response, MAX_SIZE);
 
     // Check for charset in content-type
     const contentType = response.headers.get("content-type") || "";

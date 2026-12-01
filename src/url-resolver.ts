@@ -1,3 +1,5 @@
+import { validateArticleUrl } from "./core/conversion-error.ts";
+
 const SHORT_LINK_HOSTS = new Set([
   "bit.ly",
   "buff.ly",
@@ -39,7 +41,7 @@ export async function resolveKnownShortLink(value: string): Promise<string> {
 
   let target: URL;
   try {
-    target = new URL(value);
+    target = validateArticleUrl(value);
   } catch {
     return value;
   }
@@ -67,8 +69,12 @@ export async function resolveKnownShortLink(value: string): Promise<string> {
       await response.body?.cancel().catch(() => {});
       if (!location || redirectCount === MAX_REDIRECTS) return target.toString();
 
-      const next = new URL(location, target);
-      if (!["http:", "https:"].includes(next.protocol)) return target.toString();
+      let next: URL;
+      try {
+        next = validateArticleUrl(location, target);
+      } catch {
+        return target.toString();
+      }
       target = next;
     }
   } catch {

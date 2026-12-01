@@ -21,8 +21,10 @@ import {
 } from "../article-metadata.ts";
 import { resolveKnownShortLink } from "../url-resolver.ts";
 
-// ============== URL Cache (DISABLED) ==============
-// Cache is disabled per user request
+// ============== Bounded Short-TTL Conversion Cache ==============
+const MAX_CACHE_ENTRIES = 200;
+const CACHE_TTL_MS = 10 * 60 * 1000; // 10 minutes
+const MAX_CACHED_CONTENT_LENGTH = 512 * 1024;
 const inFlightConversions = new Map<string, Promise<ConversionResult>>();
 
 export interface CacheEntry {
@@ -33,19 +35,61 @@ export interface CacheEntry {
     author?: string;
     publishedAt?: string;
     images?: ArticleImages;
+    resolvedUrl?: string;
+    quality?: number;
 }
 
-export function getCached(_url: string): CacheEntry | null {
-    // Cache disabled - always return null
-    return null;
+interface StoredCacheEntry {
+    entry: CacheEntry;
+    expiresAt: number;
 }
 
-export function setCache(_url: string, _data: CacheEntry): void {
-    // Cache disabled - do nothing
+const conversionCache = new Map<string, StoredCacheEntry>();
+
+function pruneExpiredCache(now = Date.now()): void {
+    for (const [key, item] of conversionCache.entries()) {
+        if (item.expiresAt <= now) {
+            conversionCache.delete(key);
+        }
+    }
 }
 
-export function getCacheSize(): number {
-    return 0;
+export function getCached(cacheKey: string, now = Date.now()): CacheEntry | null {
+    const item = conversionCache.get(cacheKey);
+    if (!item) return null;
+    if (item.expiresAt <= now) {
+        conversionCache.delete(cacheKey);
+        return null;
+    }
+    // Refresh LRU order.
+    conversionCache.delete(cacheKey);
+    conversionCache.set(cacheKey, item);
+    return item.entry;
+}
+
+export function setCache(cacheKey: string, data: CacheEntry, now = Date.now()): void {
+    if (!data?.content || data.content.length > MAX_CACHED_CONTENT_LENGTH) return;
+    if (conversionCache.has(cacheKey)) {
+        conversionCache.delete(cacheKey);
+    }
+    conversionCache.set(cacheKey, { entry: data, expiresAt: now + CACHE_TTL_MS });
+    if (conversionCache.size > MAX_CACHE_ENTRIES) {
+        pruneExpiredCache(now);
+    }
+    while (conversionCache.size > MAX_CACHE_ENTRIES) {
+        const oldestKey = conversionCache.keys().next().value;
+        if (oldestKey === undefined) break;
+        conversionCache.delete(oldestKey);
+    }
+}
+
+export function clearCache(): void {
+    conversionCache.clear();
+}
+
+export function getCacheSize(now = Date.now()): number {
+    pruneExpiredCache(now);
+    return conversionCache.size;
 }
 
 // ============== Options ==============
@@ -107,7 +151,7 @@ function toJsonContent(
         content: markdown,
         strategy,
         images: metadata.images,
-    }, null, 2);
+    });
 }
 
 async function recoverMissingImageMetadata(
@@ -115,7 +159,7 @@ async function recoverMissingImageMetadata(
     sourceUrl: string,
     preserveImages: boolean,
 ): Promise<ArticleMetadata> {
-    if (!preserveImages || metadata.images.hero) return metadata;
+    if (!preserveImages || metadata.images.hero || metadata.images.candidates.length > 0) return metadata;
     const fallback = await discoverPublisherMetadata(sourceUrl);
     return {
         title: metadata.title || fallback.title,
@@ -340,13 +384,13 @@ async function convertFetchedContent(
 /**
  * Handle URL to Markdown conversion
  */
-async function performConversion(url: string, options: ConversionOptions): Promise<ConversionResult> {
+async function performConversion(url: string, options: ConversionOptions, cacheKey: string): Promise<ConversionResult> {
     const startTime = Date.now();
     const { bypass, strategy, useCache } = options;
 
     // Check cache first
     if (useCache) {
-        const cached = getCached(url);
+        const cached = getCached(cacheKey);
         if (cached) {
             return {
                 ...cached,
@@ -427,18 +471,22 @@ async function performConversion(url: string, options: ConversionOptions): Promi
     }
 
     const { result, quality } = converted;
+    const resolvedUrl = fetchResult.resolvedUrl || resolvedInputUrl;
+    const cachedEntry: CacheEntry = {
+        ...result,
+        resolvedUrl,
+        quality,
+    };
 
     // Save to cache
     if (useCache) {
-        setCache(url, result);
+        setCache(cacheKey, cachedEntry);
     }
 
     return {
-        ...result,
+        ...cachedEntry,
         elapsed: Date.now() - startTime,
         fromCache: false,
-        resolvedUrl: fetchResult.resolvedUrl || resolvedInputUrl,
-        quality,
         timings: {
             fetch: fetchElapsed,
             extract: extractElapsed,
@@ -452,7 +500,7 @@ export async function handleConversion(url: string, options: ConversionOptions):
     const existing = inFlightConversions.get(key);
     if (existing) return await existing;
 
-    const promise = performConversion(url, options);
+    const promise = performConversion(url, options, key);
     inFlightConversions.set(key, promise);
     try {
         return await promise;

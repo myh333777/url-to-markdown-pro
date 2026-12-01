@@ -33,7 +33,7 @@ import { fetchWithBpcProfile, hasBpcRequestProfile } from "./bpc.ts";
 import { getSiteRoute } from "./site-router.ts";
 import { decodeGoogleNewsUrl } from "./google-news-decoder.ts";
 
-import { decodeResponse } from "../utils.ts";
+import { decodeResponse, safeFetch } from "../utils.ts";
 
 export type Strategy = "direct" | "bpc" | "wreq" | "googlebot" | "facebookbot" | "bingbot" | "google-referer" | "archive" | "12ft" | "jina" | "exa" | "googlenews";
 
@@ -58,6 +58,7 @@ async function decodeResponseWrapper(response: Response): Promise<string> {
 
 const PRIMARY_HEDGE_DELAY_MS = 180;
 const FALLBACK_HEDGE_DELAY_MS = 180;
+const PRIMARY_TIMEOUT_MS = 7500;
 const FALLBACK_TIMEOUT_MS = 8000;
 
 /**
@@ -79,9 +80,10 @@ function cleanMarkdown(markdown: string): string {
  * Fetch with direct request (no bypass)
  */
 async function fetchDirect(url: string, signal?: AbortSignal): Promise<FetchResult> {
+    const effectiveSignal = signal ?? AbortSignal.timeout(PRIMARY_TIMEOUT_MS);
     try {
-        const response = await fetch(url, {
-            signal,
+        const { response, finalUrl } = await safeFetch(url, {
+            signal: effectiveSignal,
             headers: {
                 "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
                 "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
@@ -90,6 +92,7 @@ async function fetchDirect(url: string, signal?: AbortSignal): Promise<FetchResu
         });
 
         if (!response.ok) {
+            await response.body?.cancel().catch(() => {});
             return {
                 success: false,
                 error: `HTTP ${response.status}`,
@@ -99,6 +102,7 @@ async function fetchDirect(url: string, signal?: AbortSignal): Promise<FetchResu
 
         const contentType = response.headers.get("Content-Type") || "";
         if (!contentType.includes("text/html")) {
+            await response.body?.cancel().catch(() => {});
             return {
                 success: false,
                 error: `Invalid content type: ${contentType}`,
@@ -128,6 +132,7 @@ async function fetchDirect(url: string, signal?: AbortSignal): Promise<FetchResu
         return {
             success: true,
             html,
+            ...(finalUrl && finalUrl !== url ? { resolvedUrl: finalUrl } : {}),
             strategy: "direct",
         };
     } catch (error) {
@@ -611,6 +616,7 @@ async function fetchHedged(
     attempts?: Array<{ strategy: Strategy; error?: string }>,
     hedgeDelayMs = PRIMARY_HEDGE_DELAY_MS,
     timeoutMs?: number,
+    retryTransient = false,
 ): Promise<FetchResult | JinaResult | null> {
     if (strategies.length === 0) return null;
 
@@ -656,7 +662,7 @@ async function fetchHedged(
                 : controller.signal;
             active += 1;
 
-            executeValidatedStrategy(url, strategy, signal, timeoutMs === undefined)
+            executeValidatedStrategy(url, strategy, signal, retryTransient)
                 .then((result) => {
                     console.log(`[Strategy:${strategy}] Hedged success`);
                     finish(result);
@@ -697,9 +703,11 @@ export async function fetchWithStrategies(
     // If specific strategy requested, use it directly (bypass parallel race)
     if (strategy && strategy !== "custom" && strategy !== "auto") {
         console.log(`[Fetch] Using explicit strategy: ${strategy}`);
-        const signal = ["wreq", "jina", "exa", "archive", "12ft"].includes(strategy)
-            ? AbortSignal.timeout(FALLBACK_TIMEOUT_MS)
-            : undefined;
+        const signal = AbortSignal.timeout(
+            ["wreq", "jina", "exa", "archive", "12ft"].includes(strategy)
+                ? FALLBACK_TIMEOUT_MS
+                : PRIMARY_TIMEOUT_MS,
+        );
         const result = await executeStrategy(url, strategy, signal);
         try {
             return createResult(validateStrategyResult(result, strategy), strategy, attempts, startTime);
@@ -758,6 +766,8 @@ export async function fetchWithStrategies(
         route.primary as Strategy[],
         attempts,
         PRIMARY_HEDGE_DELAY_MS,
+        PRIMARY_TIMEOUT_MS,
+        true,
     );
 
     if (parallelResult && parallelResult.success) {
@@ -781,7 +791,7 @@ export async function fetchWithStrategies(
     // are already routed as primary by site-router.ts and are skipped here.
     if (!route.primary.includes("bpc") && hasBpcRequestProfile(url)) {
         console.log(`[Fetch] Primary route failed; trying BPC HTTP profile`);
-        const bpcResult = await fetchHedged(url, ["bpc"], attempts, 0);
+        const bpcResult = await fetchHedged(url, ["bpc"], attempts, 0, PRIMARY_TIMEOUT_MS, false);
         if (bpcResult?.success) {
             console.log(`[Fetch] BPC HTTP profile succeeded`);
             return createResult(bpcResult, "bpc", attempts, startTime);
@@ -792,7 +802,7 @@ export async function fetchWithStrategies(
     // selectively admit a social crawler without paying the cost on normal hits.
     if (!route.primary.includes("facebookbot")) {
         console.log(`[Fetch] Primary route failed; trying cheap secondary: facebookbot`);
-        const secondaryResult = await fetchHedged(url, ["facebookbot"], attempts, 0);
+        const secondaryResult = await fetchHedged(url, ["facebookbot"], attempts, 0, PRIMARY_TIMEOUT_MS, false);
         if (secondaryResult && secondaryResult.success) {
             console.log(`[Fetch] Secondary success with: ${secondaryResult.strategy}`);
             return createResult(secondaryResult, secondaryResult.strategy as Strategy, attempts, startTime);

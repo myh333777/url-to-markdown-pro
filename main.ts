@@ -81,7 +81,9 @@ Deno.serve(async (request: Request) => {
             if (url.pathname === "/mcp/sse" || url.pathname === "/sse") {
                 console.log("[MCP] New SSE connection request");
 
-                const { response, sessionId } = createSSEResponse("/mcp/message");
+                const { response, sessionId } = createSSEResponse("/mcp/message", (id) => {
+                    mcpServers.delete(id);
+                });
 
                 // Create MCP server and connect via custom transport
                 const server = createMcpServerForSession(sessionId);
@@ -112,6 +114,12 @@ Deno.serve(async (request: Request) => {
                     const result = await handleConversion(targetUrl, options);
                     const headers = new Headers({ "content-type": result.contentType });
                     addCorsHeaders(headers);
+                    headers.set(
+                        "Cache-Control",
+                        options.useCache
+                            ? "public, max-age=300, s-maxage=1800, stale-while-revalidate=600"
+                            : "no-store",
+                    );
                     headers.set("X-Strategy-Used", result.strategy);
                     headers.set("X-Elapsed-Ms", String(result.elapsed));
                     headers.set("X-From-Cache", String(result.fromCache));
@@ -202,12 +210,14 @@ Deno.serve(async (request: Request) => {
                     return new Response("Missing URL parameter", { status: 400 });
                 }
 
+                validateArticleUrl(targetUrl);
                 const options = parseFormOptions(formData);
                 const result = await handleConversion(targetUrl, options);
 
                 const headers = new Headers();
                 addCorsHeaders(headers);
                 headers.set("content-type", result.contentType);
+                headers.set("Cache-Control", "no-store");
                 headers.set("X-Strategy-Used", result.strategy);
                 headers.set("X-Elapsed-Ms", String(result.elapsed));
                 headers.set("X-From-Cache", String(result.fromCache));
@@ -232,12 +242,13 @@ Deno.serve(async (request: Request) => {
                 return new Response(result.content, { headers });
             } catch (error) {
                 const message = error instanceof Error ? error.message : String(error);
+                const failure = classifyConversionError(error);
                 console.error("Error processing request:", message);
                 return new Response(
                     `Error processing request: ${message}`,
                     {
-                        status: 500,
-                        headers: addCorsHeaders(new Headers()),
+                        status: failure.status,
+                        headers: addCorsHeaders(new Headers({ "cache-control": "no-store" })),
                     },
                 );
             }

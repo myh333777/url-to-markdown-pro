@@ -23,7 +23,10 @@ const HEARTBEAT_INTERVAL = 25000;
 /**
  * Create SSE response for initial connection
  */
-export function createSSEResponse(messageEndpoint: string): { response: Response; sessionId: string } {
+export function createSSEResponse(
+    messageEndpoint: string,
+    onClose?: (sessionId: string) => void,
+): { response: Response; sessionId: string } {
     const sessionId = crypto.randomUUID();
     const encoder = new TextEncoder();
 
@@ -64,6 +67,7 @@ export function createSSEResponse(messageEndpoint: string): { response: Response
                 }
                 sessions.delete(sessionId);
             }
+            onClose?.(sessionId);
             console.log(`[SSE] Session closed: ${sessionId}`);
         },
     });
