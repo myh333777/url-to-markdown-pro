@@ -1,4 +1,4 @@
-import { decodeResponse, safeFetch } from "../utils.ts";
+import { decodeResponse, normalizeInputUrl, safeFetch } from "../utils.ts";
 
 /**
  * Facebook External Hit Strategy
@@ -8,6 +8,7 @@ import { decodeResponse, safeFetch } from "../utils.ts";
 export interface FetchResult {
     success: boolean;
     html?: string;
+    resolvedUrl?: string;
     error?: string;
     strategy: string;
 }
@@ -26,7 +27,7 @@ export async function fetchWithFacebookbot(url: string, signal?: AbortSignal): P
     const userAgent = getRandomItem(FACEBOOK_USER_AGENTS);
 
     try {
-        const { response } = await safeFetch(url, {
+        const { response, finalUrl } = await safeFetch(url, {
             signal,
             headers: {
                 "User-Agent": userAgent,
@@ -58,9 +59,11 @@ export async function fetchWithFacebookbot(url: string, signal?: AbortSignal): P
         }
 
         const html = await decodeResponse(response);
+        const normalizedInput = normalizeInputUrl(url);
         return {
             success: true,
             html,
+            ...(finalUrl && finalUrl !== normalizedInput ? { resolvedUrl: finalUrl } : {}),
             strategy: "facebookbot",
         };
     } catch (error) {

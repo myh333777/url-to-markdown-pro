@@ -35,7 +35,7 @@ import { fetchWithBpcProfile, hasBpcRequestProfile } from "./bpc.ts";
 import { getSiteRoute } from "./site-router.ts";
 import { decodeGoogleNewsUrl } from "./google-news-decoder.ts";
 
-import { decodeResponse, safeFetch } from "../utils.ts";
+import { decodeResponse, normalizeInputUrl, safeFetch } from "../utils.ts";
 
 export type Strategy = "direct" | "bpc" | "wreq" | "googlebot" | "facebookbot" | "bingbot" | "google-referer" | "archive" | "12ft" | "jina" | "parallel" | "exa" | "googlenews";
 
@@ -136,7 +136,7 @@ async function fetchDirect(url: string, signal?: AbortSignal): Promise<FetchResu
         return {
             success: true,
             html,
-            ...(finalUrl && finalUrl !== url ? { resolvedUrl: finalUrl } : {}),
+            ...(finalUrl && finalUrl !== normalizeInputUrl(url) ? { resolvedUrl: finalUrl } : {}),
             strategy: "direct",
         };
     } catch (error) {

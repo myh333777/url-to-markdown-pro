@@ -11,6 +11,7 @@ export interface DenoSSESession {
     controller: ReadableStreamDefaultController<Uint8Array>;
     messageQueue: JSONRPCMessage[];
     onMessage?: (message: JSONRPCMessage) => Promise<void>;
+    onClose?: (sessionId: string) => void;
     closed: boolean;
     heartbeatTimer?: number;  // Heartbeat timer ID
 }
@@ -37,6 +38,7 @@ export function createSSEResponse(
                 id: sessionId,
                 controller,
                 messageQueue: [],
+                onClose,
                 closed: false,
             };
             sessions.set(sessionId, session);
@@ -60,14 +62,17 @@ export function createSSEResponse(
         },
         cancel() {
             const session = sessions.get(sessionId);
+            let closeCallback: ((sessionId: string) => void) | undefined;
             if (session) {
                 session.closed = true;
                 if (session.heartbeatTimer) {
                     clearInterval(session.heartbeatTimer);
                 }
+                closeCallback = session.onClose;
+                session.onClose = undefined;
                 sessions.delete(sessionId);
             }
-            onClose?.(sessionId);
+            closeCallback?.(sessionId);
             console.log(`[SSE] Session closed: ${sessionId}`);
         },
     });
@@ -162,7 +167,10 @@ export function closeSession(sessionId: string): void {
         } catch {
             // Already closed
         }
+        const closeCallback = session.onClose;
+        session.onClose = undefined;
         sessions.delete(sessionId);
+        closeCallback?.(sessionId);
     }
 }
 

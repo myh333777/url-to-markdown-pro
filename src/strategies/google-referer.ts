@@ -1,9 +1,9 @@
-import { decodeResponse, safeFetch } from "../utils.ts";
+import { decodeResponse, normalizeInputUrl, safeFetch } from "../utils.ts";
 import type { FetchResult } from "./googlebot.ts";
 
 export async function fetchWithGoogleReferer(url: string, signal?: AbortSignal): Promise<FetchResult> {
     try {
-        const { response } = await safeFetch(url, {
+        const { response, finalUrl } = await safeFetch(url, {
             signal,
             headers: {
                 "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
@@ -32,9 +32,11 @@ export async function fetchWithGoogleReferer(url: string, signal?: AbortSignal):
             };
         }
 
+        const normalizedInput = normalizeInputUrl(url);
         return {
             success: true,
             html: await decodeResponse(response),
+            ...(finalUrl && finalUrl !== normalizedInput ? { resolvedUrl: finalUrl } : {}),
             strategy: "google-referer",
         };
     } catch (error) {
