@@ -80,7 +80,7 @@ const turndownOptions: NonNullable<ConstructorParameters<typeof TurndownService>
     bulletListMarker: "-",
     codeBlockStyle: "fenced",
     preformattedCode: true,
-    linkStyle: "referenced",
+    linkStyle: "inlined",
     hr: "---",
     emDelimiter: "*",
     strongDelimiter: "**",
@@ -94,6 +94,7 @@ const turndownOptions: NonNullable<ConstructorParameters<typeof TurndownService>
 function createTurndownService(preserveImages = true, baseUrl?: string): TurndownService {
     const service = new TurndownService(turndownOptions);
     // service.use(turndownPluginGfm.gfm); // Disabled due to isCodeBlock_ error
+    service.remove(["script", "style", "noscript", "button", "form", "nav", "dialog"]);
 
     if (preserveImages) {
         // Enhanced image handling with data-src support for lazy-loaded images
@@ -106,7 +107,8 @@ function createTurndownService(preserveImages = true, baseUrl?: string): Turndow
                     || element.getAttribute("data-lazy-src")
                     || element.getAttribute("src")
                     || "";
-                const alt = element.getAttribute("alt") || element.getAttribute("title") || "image";
+                const rawAlt = element.getAttribute("alt") || element.getAttribute("title") || "";
+                const alt = rawAlt.replace(/\s+/g, " ").trim() || "image";
                 const title = element.getAttribute("title");
 
                 // Skip base64 placeholder images
@@ -141,7 +143,8 @@ function createTurndownService(preserveImages = true, baseUrl?: string): Turndow
 
                 if (!src || src.startsWith("data:")) return content;
 
-                const alt = figcaption?.textContent || img.getAttribute("alt") || "image";
+                const rawAlt = figcaption?.textContent || img.getAttribute("alt") || "";
+                const alt = rawAlt.replace(/\s+/g, " ").trim() || "image";
                 const absoluteSrc = resolveUrl(src, baseUrl);
 
                 return `\n\n![${alt}](${absoluteSrc})\n\n`;

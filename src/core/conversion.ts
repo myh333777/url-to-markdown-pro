@@ -20,6 +20,7 @@ import {
     type ArticleMetadata,
 } from "../article-metadata.ts";
 import { resolveKnownShortLink } from "../url-resolver.ts";
+import { cleanExtractedMarkdown, normalizeJsonLdBody } from "../markdown-cleanup.ts";
 
 // ============== Bounded Short-TTL Conversion Cache ==============
 const MAX_CACHE_ENTRIES = 200;
@@ -250,7 +251,7 @@ class ContentQualityError extends Error {
     }
 }
 
-async function convertFetchedContent(
+export async function convertFetchedContent(
     originalUrl: string,
     sourceUrl: string,
     fetchResult: FetchResponse,
@@ -259,12 +260,21 @@ async function convertFetchedContent(
     const { preserveImages, jsonFormat } = options;
 
     if (fetchResult.markdown) {
+        const cleaned = cleanExtractedMarkdown(fetchResult.markdown, {
+            title: fetchResult.title,
+        });
+        const extracted = extractArticleMetadataFromMarkdown(cleaned.markdown, sourceUrl);
         const metadata = await recoverMissingImageMetadata(
-            extractArticleMetadataFromMarkdown(fetchResult.markdown, sourceUrl),
+            {
+                title: cleaned.title || extracted.title || fetchResult.title || "",
+                author: cleaned.author || extracted.author,
+                publishedAt: cleaned.publishedAt || extracted.publishedAt,
+                images: extracted.images,
+            },
             sourceUrl,
             preserveImages,
         );
-        const markdown = withHeroImage(fetchResult.markdown, metadata.images, preserveImages);
+        const markdown = withHeroImage(cleaned.markdown, metadata.images, preserveImages);
         const quality = requireQuality(markdown);
         if (jsonFormat) {
             return {
@@ -273,7 +283,7 @@ async function convertFetchedContent(
                     content: toJsonContent(originalUrl, sourceUrl, markdown, fetchResult.strategy, metadata),
                     strategy: fetchResult.strategy,
                     contentType: "application/json",
-                    title: metadata.title || fetchResult.title || "Extracted Content",
+                    title: metadata.title || "Extracted Content",
                     author: metadata.author,
                     publishedAt: metadata.publishedAt,
                     images: metadata.images,
@@ -286,7 +296,7 @@ async function convertFetchedContent(
                 content: markdown,
                 strategy: fetchResult.strategy,
                 contentType: "text/plain; charset=utf-8",
-                title: metadata.title || fetchResult.title || undefined,
+                title: metadata.title || undefined,
                 author: metadata.author || undefined,
                 publishedAt: metadata.publishedAt || undefined,
                 images: metadata.images,
@@ -304,12 +314,41 @@ async function convertFetchedContent(
         preserveImages,
     );
     const jsonLd = extractFromJsonLd(fetchResult.html);
-    if (jsonLd && jsonLd.content.length > 500) {
-        console.log(`[JSON-LD] Using structured data for: ${sourceUrl}`);
-        let markdown = `# ${jsonLd.title}\n\n`;
-        if (jsonLd.author) markdown += `*By ${jsonLd.author}*\n\n`;
-        markdown += jsonLd.content;
-        markdown = withHeroImage(markdown, metadata.images, preserveImages);
+
+    let readabilityMarkdown = "";
+    let readabilityQuality = 0;
+    let readabilityPlainLen = 0;
+    try {
+        const rawReadability = generateMarkdownText(fetchResult.html, preserveImages, sourceUrl);
+        const cleanedReadability = cleanExtractedMarkdown(rawReadability, {
+            title: metadata.title || jsonLd?.title,
+            author: metadata.author || jsonLd?.author,
+            publishedAt: metadata.publishedAt || jsonLd?.date,
+        });
+        readabilityMarkdown = withHeroImage(cleanedReadability.markdown, metadata.images, preserveImages);
+        readabilityQuality = assessContentQuality(readabilityMarkdown);
+        readabilityPlainLen = stripMarkdown(readabilityMarkdown).length;
+    } catch {
+        readabilityMarkdown = "";
+        readabilityQuality = 0;
+        readabilityPlainLen = 0;
+    }
+
+    const jsonLdPlainLen = jsonLd ? stripMarkdown(jsonLd.content).length : 0;
+    const shouldUseJsonLd = Boolean(jsonLd && jsonLd.content.length > 500) &&
+        (readabilityQuality < 30 || readabilityPlainLen < jsonLdPlainLen * 0.6);
+
+    if (shouldUseJsonLd && jsonLd) {
+        console.log(`[JSON-LD] Using structured data fallback for: ${sourceUrl}`);
+        let rawJsonLdMarkdown = `# ${jsonLd.title}\n\n`;
+        if (jsonLd.author) rawJsonLdMarkdown += `*By ${jsonLd.author}*\n\n`;
+        rawJsonLdMarkdown += normalizeJsonLdBody(jsonLd.content);
+        const cleanedJsonLd = cleanExtractedMarkdown(rawJsonLdMarkdown, {
+            title: jsonLd.title || metadata.title,
+            author: jsonLd.author || metadata.author,
+            publishedAt: jsonLd.date || metadata.publishedAt,
+        });
+        const markdown = withHeroImage(cleanedJsonLd.markdown, metadata.images, preserveImages);
         const quality = requireQuality(markdown);
 
         const enrichedMetadata: ArticleMetadata = {
@@ -326,7 +365,7 @@ async function convertFetchedContent(
                     content: toJsonContent(originalUrl, sourceUrl, markdown, fetchResult.strategy, enrichedMetadata),
                     strategy: fetchResult.strategy,
                     contentType: "application/json",
-                    title: jsonLd.title,
+                    title: enrichedMetadata.title || "Extracted Content",
                     author: enrichedMetadata.author || undefined,
                     publishedAt: enrichedMetadata.publishedAt || undefined,
                     images: metadata.images,
@@ -340,7 +379,7 @@ async function convertFetchedContent(
                 content: markdown,
                 strategy: fetchResult.strategy,
                 contentType: "text/plain; charset=utf-8",
-                title: jsonLd.title,
+                title: enrichedMetadata.title || undefined,
                 author: enrichedMetadata.author || undefined,
                 publishedAt: enrichedMetadata.publishedAt || undefined,
                 images: metadata.images,
@@ -348,20 +387,24 @@ async function convertFetchedContent(
         };
     }
 
-    let markdown = generateMarkdownText(fetchResult.html, preserveImages, sourceUrl);
-    markdown = withHeroImage(markdown, metadata.images, preserveImages);
-    const quality = requireQuality(markdown);
+    const quality = requireQuality(readabilityMarkdown);
+    const enrichedMetadata: ArticleMetadata = {
+        title: metadata.title || jsonLd?.title || "",
+        author: metadata.author || jsonLd?.author || "",
+        publishedAt: metadata.publishedAt || jsonLd?.date || "",
+        images: metadata.images,
+    };
 
     if (jsonFormat) {
         return {
             quality,
             result: {
-                content: toJsonContent(originalUrl, sourceUrl, markdown, fetchResult.strategy, metadata),
+                content: toJsonContent(originalUrl, sourceUrl, readabilityMarkdown, fetchResult.strategy, enrichedMetadata),
                 strategy: fetchResult.strategy,
                 contentType: "application/json",
-                title: metadata.title || undefined,
-                author: metadata.author || undefined,
-                publishedAt: metadata.publishedAt || undefined,
+                title: enrichedMetadata.title || undefined,
+                author: enrichedMetadata.author || undefined,
+                publishedAt: enrichedMetadata.publishedAt || undefined,
                 images: metadata.images,
             },
         };
@@ -370,12 +413,12 @@ async function convertFetchedContent(
     return {
         quality,
         result: {
-            content: markdown,
+            content: readabilityMarkdown,
             strategy: fetchResult.strategy,
             contentType: "text/plain; charset=utf-8",
-            title: metadata.title || undefined,
-            author: metadata.author || undefined,
-            publishedAt: metadata.publishedAt || undefined,
+            title: enrichedMetadata.title || undefined,
+            author: enrichedMetadata.author || undefined,
+            publishedAt: enrichedMetadata.publishedAt || undefined,
             images: metadata.images,
         },
     };
