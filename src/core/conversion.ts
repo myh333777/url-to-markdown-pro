@@ -69,7 +69,8 @@ export function getCached(cacheKey: string, now = Date.now()): CacheEntry | null
 }
 
 export function setCache(cacheKey: string, data: CacheEntry, now = Date.now()): void {
-    if (!data?.content || new TextEncoder().encode(data.content).byteLength > MAX_CACHED_CONTENT_LENGTH) return;
+    if (!data?.content || data.content.length > MAX_CACHED_CONTENT_LENGTH) return;
+    if (new TextEncoder().encode(data.content).byteLength > MAX_CACHED_CONTENT_LENGTH) return;
     if (conversionCache.has(cacheKey)) {
         conversionCache.delete(cacheKey);
     }

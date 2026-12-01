@@ -62,7 +62,7 @@ export function createSSEResponse(
         },
         cancel() {
             const session = sessions.get(sessionId);
-            let closeCallback = onClose;
+            let closeCallback: ((sessionId: string) => void) | undefined;
             if (session) {
                 session.closed = true;
                 if (session.heartbeatTimer) {

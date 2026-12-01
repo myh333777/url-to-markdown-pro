@@ -1,4 +1,4 @@
-import { decodeResponse, safeFetch } from "../utils.ts";
+import { decodeResponse, normalizeInputUrl, safeFetch } from "../utils.ts";
 import type { FetchResult } from "./googlebot.ts";
 
 export async function fetchWithGoogleReferer(url: string, signal?: AbortSignal): Promise<FetchResult> {
@@ -32,7 +32,7 @@ export async function fetchWithGoogleReferer(url: string, signal?: AbortSignal):
             };
         }
 
-        const normalizedInput = (() => { try { return new URL(url).toString(); } catch { return url; } })();
+        const normalizedInput = normalizeInputUrl(url);
         return {
             success: true,
             html: await decodeResponse(response),

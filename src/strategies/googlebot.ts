@@ -3,7 +3,7 @@
  * Mimics Googlebot to bypass paywalls that allow search engine crawlers
  */
 
-import { decodeResponse, safeFetch } from "../utils.ts";
+import { decodeResponse, normalizeInputUrl, safeFetch } from "../utils.ts";
 
 // Google IP ranges for X-Forwarded-For spoofing
 const GOOGLE_IPS = [
@@ -77,7 +77,7 @@ export async function fetchWithGooglebot(url: string, signal?: AbortSignal): Pro
         }
 
         const html = await decodeResponse(response);
-        const normalizedInput = (() => { try { return new URL(url).toString(); } catch { return url; } })();
+        const normalizedInput = normalizeInputUrl(url);
         return {
             success: true,
             html,

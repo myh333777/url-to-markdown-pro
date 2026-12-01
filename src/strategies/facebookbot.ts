@@ -1,4 +1,4 @@
-import { decodeResponse, safeFetch } from "../utils.ts";
+import { decodeResponse, normalizeInputUrl, safeFetch } from "../utils.ts";
 
 /**
  * Facebook External Hit Strategy
@@ -8,6 +8,7 @@ import { decodeResponse, safeFetch } from "../utils.ts";
 export interface FetchResult {
     success: boolean;
     html?: string;
+    resolvedUrl?: string;
     error?: string;
     strategy: string;
 }
@@ -58,7 +59,7 @@ export async function fetchWithFacebookbot(url: string, signal?: AbortSignal): P
         }
 
         const html = await decodeResponse(response);
-        const normalizedInput = (() => { try { return new URL(url).toString(); } catch { return url; } })();
+        const normalizedInput = normalizeInputUrl(url);
         return {
             success: true,
             html,

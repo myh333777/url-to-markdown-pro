@@ -217,6 +217,17 @@ export const fetchHtmlWithStrategies = async (
 };
 
 /**
+ * Normalize an input URL via the WHATWG URL parser for consistent redirect comparisons.
+ */
+export function normalizeInputUrl(url: string): string {
+    try {
+        return new URL(url).toString();
+    } catch {
+        return url;
+    }
+}
+
+/**
  * Add CORS headers to response
  */
 const addCorsHeaders = (headers: Headers, domain = "*"): Headers => {

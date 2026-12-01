@@ -15,6 +15,22 @@ function isPrivateIpv4(hostname: string): boolean {
     || a === 0;
 }
 
+function extractMappedIpv4(host: string): string | null {
+  const match = host.match(/^(?:(?:0*:){1,5}|::)ffff:(.+)$/i);
+  if (!match) return null;
+  const suffix = match[1];
+  if (suffix.includes('.')) {
+    return suffix;
+  }
+  const hexParts = suffix.split(':');
+  if (hexParts.length !== 2 || hexParts.some((p) => !/^[0-9a-f]{1,4}$/i.test(p))) {
+    return null;
+  }
+  const high = parseInt(hexParts[0], 16);
+  const low = parseInt(hexParts[1], 16);
+  return `${(high >> 8) & 0xff}.${high & 0xff}.${(low >> 8) & 0xff}.${low & 0xff}`;
+}
+
 function isPrivateHostname(hostname: string): boolean {
   const host = hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '');
   if (
@@ -28,7 +44,10 @@ function isPrivateHostname(hostname: string): boolean {
   }
   if (isPrivateIpv4(host)) return true;
   if (host === '::' || host === '::1') return true;
-  if (/^(?:(?:0*:){1,5}|::)ffff:/i.test(host)) return true;
+  if (/^(?:(?:0*:){1,5}|::)ffff:/i.test(host)) {
+    const mappedIpv4 = extractMappedIpv4(host);
+    return mappedIpv4 ? isPrivateIpv4(mappedIpv4) : true;
+  }
   if (host.includes(':') && /^(?:fc|fd|fe8|fe9|fea|feb)/i.test(host.replace(/:/g, ''))) return true;
   return false;
 }

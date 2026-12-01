@@ -24,6 +24,7 @@ Deno.test('bad URLs fail before any network access', () => {
   validateArticleUrl('https://example.org/a');
   validateArticleUrl('https://fda.gov/news/article');
   validateArticleUrl('https://[2001:db8:ffff::1]/a');
+  validateArticleUrl('https://[::ffff:8.8.8.8]/a');
 });
 Deno.test('quality rejection is not an upstream authentication failure', () => {
   const error = new Error('Extracted content failed quality check (score 0)'); error.name = 'ContentQualityError';
