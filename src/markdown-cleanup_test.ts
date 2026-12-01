@@ -176,3 +176,68 @@ Deno.test("HTML conversion falls back to paragraph-normalized JSON-LD when DOM i
   assert(result.content.includes("Paragraph 1:"), "starts from beginning");
   assert(result.content.split("\n\n").length >= 6, "restores double-newline paragraphs");
 });
+
+Deno.test("cleanExtractedMarkdown normalizes CJK link spacing while preserving English and code blocks", () => {
+  const input = [
+    "# 测试标题",
+    "",
+    "本杂志 [开源](https://github.com/ruanyf/weekly) ，欢迎 [投稿](https://github.com/ruanyf/weekly/issues) 。",
+    "",
+    "Online discussions about [LLMs](https://example.org/llm) in production.",
+    "",
+    "```md",
+    "测试 [保留空格](https://example.org) 。",
+    "```",
+  ].join("\n");
+
+  const cleaned = cleanExtractedMarkdown(input).markdown;
+  assert(
+    cleaned.includes("本杂志[开源](https://github.com/ruanyf/weekly)，欢迎[投稿](https://github.com/ruanyf/weekly/issues)。"),
+    `Expected CJK link spacing normalized, got: ${cleaned}`,
+  );
+  assert(
+    cleaned.includes("about [LLMs](https://example.org/llm) in production."),
+    "Expected English link spacing preserved",
+  );
+  assert(
+    cleaned.includes("测试 [保留空格](https://example.org) 。"),
+    "Expected fenced code block untouched",
+  );
+});
+
+Deno.test("cleanExtractedMarkdown strips leading nav/breadcrumb/sponsor and trailing nav-footer/abbreviation definitions", () => {
+  const input = [
+    "# [Example Blog](https://example.org/)",
+    "",
+    "Example Blog » [Tech](https://example.org/tech)",
+    "* [Home](https://example.org/)",
+    "* [Newsletters](https://example.org/newsletters)",
+    "[](https://example.org/feed.xml)",
+    "**Sponsored by:** Acme Cloud — faster deploys",
+    "",
+    "## Real Article Title",
+    "",
+    "First real body paragraph that is long enough to establish we are inside the main article text and should not be stripped by leading header heuristics.",
+    "",
+    "- [Reference Item](https://example.org/ref)（2020 #138）",
+    "",
+    "（完）",
+    "",
+    "* [About Us](https://example.org/about)",
+    "* [Jobs](https://example.org/jobs)",
+    "* [Privacy](https://example.org/privacy)",
+    "",
+    "*[2024年2月8日]: February 8, 2024",
+  ].join("\n");
+
+  const cleaned = cleanExtractedMarkdown(input).markdown;
+  assert(!cleaned.includes("# [Example Blog]"), "strips site-root H1");
+  assert(!cleaned.includes("Example Blog »"), "strips breadcrumb line");
+  assert(!cleaned.includes("* [Home]"), "strips leading nav bullet");
+  assert(!cleaned.includes("Sponsored by:"), "strips sponsor banner");
+  assert(cleaned.includes("## Real Article Title"), "preserves real heading");
+  assert(cleaned.includes("- [Reference Item](https://example.org/ref)（2020 #138）"), "preserves annotated list item");
+  assert(cleaned.includes("（完）"), "preserves real ending marker");
+  assert(!cleaned.includes("* [About Us]"), "strips trailing pure-link footer block");
+  assert(!cleaned.includes("*[2024年2月8日]:"), "strips trailing abbreviation definitions");
+});

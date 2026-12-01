@@ -18,6 +18,14 @@ const RELATIVE_TIME_RE =
   /^(?:published|updated|posted)\s+(?:just\s+now|today|yesterday|\d+\s+(?:seconds?|minutes?|hours?|days?|weeks?|months?)\s+ago)\.?$/i;
 const TRUNCATED_READ_MORE_RE = /(?:\.{3}|…)\s*read\s+more\s*$/i;
 const CREDIT_LINE_RE = /^(?:photo\s+)?credit:\s*.{1,60}$/i;
+const PURE_LINK_BULLET_RE = /^\s*[*+-]\s+\[[^\]\n]+\]\((?:https?:\/\/|\/)[^)\n]+\)\s*$/;
+const PURE_LINK_LINE_RE =
+  /^(?:\[[^\]\n]*\]\((?:https?:\/\/|\/)[^)\n]+\)(?:\s*[|·•»›/]\s*)?){1,4}$/;
+const BREADCRUMB_LINE_RE =
+  /^[^\n]{1,80}\s+[»›]\s+\[[^\]\n]+\]\((?:https?:\/\/|\/)[^)\n]+\)/;
+const SPONSOR_BANNER_RE = /^\*{0,2}sponsored\s+by:?\*{0,2}\s+/i;
+const ABBREV_DEF_RE = /^\*\[[^\]\n]+\]:\s+.+$/;
+const SITE_ROOT_H1_RE = /^#\s+\[([^\]\n]+)\]\((https?:\/\/[^)\s]+)\)\s*$/;
 const UI_CHROME_PATTERNS: RegExp[] = [
   /^(?:pin\s+it(?:\s+button)?(?:\s+see\s+more\s+images)?|see\s+more\s+images|view\s+gallery|open\s+gallery)$/i,
   /^(?:advertisement|sponsored\s+content|skip\s+to\s+(?:main\s+)?content|table\s+of\s+contents)$/i,
@@ -54,6 +62,74 @@ function escapeRegExp(value: string): string {
 function isUiChromeLine(trimmed: string): boolean {
   if (!trimmed || trimmed.length > 80) return false;
   return UI_CHROME_PATTERNS.some((pattern) => pattern.test(trimmed));
+}
+
+function normalizeCjkLinkSpacing(line: string): string {
+  return line
+    .replace(/([\u3000-\u303f\u4e00-\u9fff\uff00-\uffef])[ \t]+(\[[^\]\n]+\]\([^)\n]+\))/g, "$1$2")
+    .replace(/(\[[^\]\n]+\]\([^)\n]+\))[ \t]+([\u3000-\u303f\u4e00-\u9fff\uff00-\uffef])/g, "$1$2");
+}
+
+function isSiteRootH1(line: string): boolean {
+  const match = line.trim().match(SITE_ROOT_H1_RE);
+  if (!match) return false;
+  try {
+    const parsed = new URL(match[2]);
+    return parsed.pathname === "" || parsed.pathname === "/";
+  } catch {
+    return false;
+  }
+}
+
+function stripLeadingSiteRootHeading(lines: string[]): void {
+  const firstIdx = nextNonEmptyIndex(lines, 0);
+  if (firstIdx >= lines.length) return;
+  if (!isSiteRootH1(lines[firstIdx])) return;
+
+  const hasLaterHeading = lines.slice(firstIdx + 1).some((line) => /^#{1,2}\s+\S/.test(line.trim()));
+  if (hasLaterHeading) {
+    lines.splice(firstIdx, 1);
+  }
+}
+
+function trimTrailingBoilerplate(lines: string[]): string[] {
+  const trimmed = [...lines];
+
+  while (trimmed.length > 0) {
+    const last = trimmed[trimmed.length - 1].trim();
+    if (!last || ABBREV_DEF_RE.test(last)) {
+      trimmed.pop();
+      continue;
+    }
+    break;
+  }
+
+  let scan = trimmed.length - 1;
+  let pureBulletCount = 0;
+  let inFence = false;
+  while (scan >= 0) {
+    const line = trimmed[scan];
+    if (FENCE_RE.test(line)) {
+      inFence = true;
+      break;
+    }
+    const lineTrimmed = line.trim();
+    if (!lineTrimmed) {
+      scan -= 1;
+      continue;
+    }
+    if (PURE_LINK_BULLET_RE.test(lineTrimmed)) {
+      pureBulletCount += 1;
+      scan -= 1;
+      continue;
+    }
+    break;
+  }
+
+  if (!inFence && pureBulletCount >= 2) {
+    return trimmed.slice(0, scan + 1);
+  }
+  return trimmed;
 }
 
 function stripCrawlerHeaderBlock(lines: string[]): {
@@ -159,6 +235,7 @@ export function cleanExtractedMarkdown(
 
   const headerParsed = stripCrawlerHeaderBlock(normalized.split("\n"));
   const working = [...headerParsed.lines];
+  stripLeadingSiteRootHeading(working);
   const headerTitle = headerParsed.title || options?.title || "";
   let resolvedTitle = "";
   const resolvedAuthor = headerParsed.author || options?.author || "";
@@ -258,6 +335,14 @@ export function cleanExtractedMarkdown(
       if (RELATIVE_TIME_RE.test(trimmed)) {
         continue;
       }
+      if (
+        PURE_LINK_BULLET_RE.test(trimmed) ||
+        PURE_LINK_LINE_RE.test(trimmed) ||
+        BREADCRUMB_LINE_RE.test(trimmed) ||
+        SPONSOR_BANNER_RE.test(trimmed)
+      ) {
+        continue;
+      }
       if (trimmed.length <= 450 && TRUNCATED_READ_MORE_RE.test(trimmed)) {
         continue;
       }
@@ -298,11 +383,13 @@ export function cleanExtractedMarkdown(
       seenBodyParagraph = true;
     }
 
-    output.push(rawLine.replace(/[ \t]+$/, ""));
+    const cleanedLine = normalizeCjkLinkSpacing(rawLine.replace(/[ \t]+$/, ""));
+    output.push(cleanedLine);
     lastNonEmptyLine = trimmed;
   }
 
-  const finalMarkdown = output.join("\n").replace(/\n{3,}/g, "\n\n").trim();
+  const trimmedOutput = trimTrailingBoilerplate(output);
+  const finalMarkdown = trimmedOutput.join("\n").replace(/\n{3,}/g, "\n\n").trim();
   return {
     markdown: finalMarkdown,
     title: resolvedTitle || undefined,
