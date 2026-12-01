@@ -1,4 +1,4 @@
-import { decodeResponse } from "../utils.ts";
+import { decodeResponse, safeFetch } from "../utils.ts";
 
 /**
  * Bingbot Strategy
@@ -37,7 +37,7 @@ export async function fetchWithBingbot(url: string, signal?: AbortSignal): Promi
     const forwardedIP = getRandomItem(BING_IPS);
 
     try {
-        const response = await fetch(url, {
+        const { response } = await safeFetch(url, {
             signal,
             headers: {
                 "User-Agent": userAgent,
@@ -51,6 +51,7 @@ export async function fetchWithBingbot(url: string, signal?: AbortSignal): Promi
         });
 
         if (!response.ok) {
+            await response.body?.cancel().catch(() => {});
             return {
                 success: false,
                 error: `HTTP ${response.status}: ${response.statusText}`,
@@ -60,6 +61,7 @@ export async function fetchWithBingbot(url: string, signal?: AbortSignal): Promi
 
         const contentType = response.headers.get("Content-Type") || "";
         if (!contentType.includes("text/html")) {
+            await response.body?.cancel().catch(() => {});
             return {
                 success: false,
                 error: `Invalid content type: ${contentType}`,

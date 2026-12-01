@@ -1,9 +1,9 @@
-import { decodeResponse } from "../utils.ts";
+import { decodeResponse, safeFetch } from "../utils.ts";
 import type { FetchResult } from "./googlebot.ts";
 
 export async function fetchWithGoogleReferer(url: string, signal?: AbortSignal): Promise<FetchResult> {
     try {
-        const response = await fetch(url, {
+        const { response } = await safeFetch(url, {
             signal,
             headers: {
                 "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
@@ -14,6 +14,7 @@ export async function fetchWithGoogleReferer(url: string, signal?: AbortSignal):
         });
 
         if (!response.ok) {
+            await response.body?.cancel().catch(() => {});
             return {
                 success: false,
                 error: `HTTP ${response.status}: ${response.statusText}`,
@@ -23,6 +24,7 @@ export async function fetchWithGoogleReferer(url: string, signal?: AbortSignal):
 
         const contentType = response.headers.get("Content-Type") || "";
         if (!contentType.includes("text/html")) {
+            await response.body?.cancel().catch(() => {});
             return {
                 success: false,
                 error: `Invalid content type: ${contentType}`,

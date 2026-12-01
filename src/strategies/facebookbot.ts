@@ -1,4 +1,4 @@
-import { decodeResponse } from "../utils.ts";
+import { decodeResponse, safeFetch } from "../utils.ts";
 
 /**
  * Facebook External Hit Strategy
@@ -26,7 +26,7 @@ export async function fetchWithFacebookbot(url: string, signal?: AbortSignal): P
     const userAgent = getRandomItem(FACEBOOK_USER_AGENTS);
 
     try {
-        const response = await fetch(url, {
+        const { response } = await safeFetch(url, {
             signal,
             headers: {
                 "User-Agent": userAgent,
@@ -39,6 +39,7 @@ export async function fetchWithFacebookbot(url: string, signal?: AbortSignal): P
         });
 
         if (!response.ok) {
+            await response.body?.cancel().catch(() => {});
             return {
                 success: false,
                 error: `HTTP ${response.status}: ${response.statusText}`,
@@ -48,6 +49,7 @@ export async function fetchWithFacebookbot(url: string, signal?: AbortSignal): P
 
         const contentType = response.headers.get("Content-Type") || "";
         if (!contentType.includes("text/html")) {
+            await response.body?.cancel().catch(() => {});
             return {
                 success: false,
                 error: `Invalid content type: ${contentType}`,

@@ -6,7 +6,7 @@
  * be expressed with fetch() are included here.
  */
 
-import { decodeResponse } from "../utils.ts";
+import { decodeResponse, safeFetch } from "../utils.ts";
 import type { FetchResult } from "./googlebot.ts";
 
 type UserAgentMode = "googlebot" | "bingbot" | "facebookbot";
@@ -262,9 +262,10 @@ export async function fetchWithBpcProfile(
     if (profile.randomIpRegion) headers["X-Forwarded-For"] = randomEuIp();
 
     try {
-        const response = await fetch(url, { signal, headers, redirect: "follow" });
+        const { response } = await safeFetch(url, { signal, headers });
 
         if (!response.ok) {
+            await response.body?.cancel().catch(() => {});
             return {
                 success: false,
                 error: `HTTP ${response.status}: ${response.statusText}`,
@@ -274,6 +275,7 @@ export async function fetchWithBpcProfile(
 
         const contentType = response.headers.get("Content-Type") || "";
         if (contentType && !contentType.includes("text/html")) {
+            await response.body?.cancel().catch(() => {});
             return {
                 success: false,
                 error: `Invalid content type: ${contentType}`,

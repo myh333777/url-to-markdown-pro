@@ -3,7 +3,7 @@
  * Mimics Googlebot to bypass paywalls that allow search engine crawlers
  */
 
-import { decodeResponse } from "../utils.ts";
+import { decodeResponse, safeFetch } from "../utils.ts";
 
 // Google IP ranges for X-Forwarded-For spoofing
 const GOOGLE_IPS = [
@@ -34,6 +34,7 @@ function getRandomItem<T>(arr: T[]): T {
 export interface FetchResult {
     success: boolean;
     html?: string;
+    resolvedUrl?: string;
     error?: string;
     strategy: string;
 }
@@ -43,7 +44,7 @@ export async function fetchWithGooglebot(url: string, signal?: AbortSignal): Pro
     const forwardedIP = getRandomItem(GOOGLE_IPS);
 
     try {
-        const response = await fetch(url, {
+        const { response } = await safeFetch(url, {
             signal,
             headers: {
                 "User-Agent": userAgent,
@@ -57,6 +58,7 @@ export async function fetchWithGooglebot(url: string, signal?: AbortSignal): Pro
         });
 
         if (!response.ok) {
+            await response.body?.cancel().catch(() => {});
             return {
                 success: false,
                 error: `HTTP ${response.status}: ${response.statusText}`,
@@ -66,6 +68,7 @@ export async function fetchWithGooglebot(url: string, signal?: AbortSignal): Pro
 
         const contentType = response.headers.get("Content-Type") || "";
         if (!contentType.includes("text/html")) {
+            await response.body?.cancel().catch(() => {});
             return {
                 success: false,
                 error: `Invalid content type: ${contentType}`,

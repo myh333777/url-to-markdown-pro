@@ -1,4 +1,5 @@
 import { DOMParser, type Element } from "deno-dom";
+import { safeFetch } from "./utils.ts";
 
 const MAX_CONTENT_IMAGES = 12;
 const TRACKING_HOSTS = new Set([
@@ -307,22 +308,27 @@ export async function discoverPublisherMetadata(url: string): Promise<ArticleMet
 
   for (const userAgent of METADATA_USER_AGENTS) {
     try {
-      const response = await fetch(url, {
-        redirect: "follow",
-        signal: AbortSignal.timeout(1_800),
+      const { response, finalUrl } = await safeFetch(url, {
+        signal: AbortSignal.timeout(2_500),
         headers: {
           "User-Agent": userAgent,
           "Accept": "text/html,application/xhtml+xml,*/*;q=0.8",
           "Accept-Language": "en-US,en;q=0.8",
         },
       });
-      if (!response.ok) continue;
+      if (!response.ok) {
+        await response.body?.cancel().catch(() => {});
+        continue;
+      }
       const contentType = response.headers.get("content-type") || "";
-      if (!contentType.includes("text/html")) continue;
+      if (!contentType.includes("text/html")) {
+        await response.body?.cancel().catch(() => {});
+        continue;
+      }
 
       const html = await readHeadHtml(response);
       if (!html) continue;
-      const metadata = extractArticleMetadataFromHtml(html, response.url || url);
+      const metadata = extractArticleMetadataFromHtml(html, finalUrl || url);
       if (metadata.images.hero || metadata.title || metadata.author) return metadata;
     } catch {
       // Try the next lightweight identity.
