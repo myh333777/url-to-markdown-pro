@@ -262,7 +262,7 @@ export async function fetchWithBpcProfile(
     if (profile.randomIpRegion) headers["X-Forwarded-For"] = randomEuIp();
 
     try {
-        const { response } = await safeFetch(url, { signal, headers });
+        const { response, finalUrl } = await safeFetch(url, { signal, headers });
 
         if (!response.ok) {
             await response.body?.cancel().catch(() => {});
@@ -283,9 +283,11 @@ export async function fetchWithBpcProfile(
             };
         }
 
+        const normalizedInput = (() => { try { return new URL(url).toString(); } catch { return url; } })();
         return {
             success: true,
             html: await decodeResponse(response),
+            ...(finalUrl && finalUrl !== normalizedInput ? { resolvedUrl: finalUrl } : {}),
             strategy: "bpc",
         };
     } catch (error) {

@@ -136,7 +136,7 @@ async function fetchDirect(url: string, signal?: AbortSignal): Promise<FetchResu
         return {
             success: true,
             html,
-            ...(finalUrl && finalUrl !== url ? { resolvedUrl: finalUrl } : {}),
+            ...(finalUrl && finalUrl !== (() => { try { return new URL(url).toString(); } catch { return url; } })() ? { resolvedUrl: finalUrl } : {}),
             strategy: "direct",
         };
     } catch (error) {

@@ -26,7 +26,7 @@ export async function fetchWithFacebookbot(url: string, signal?: AbortSignal): P
     const userAgent = getRandomItem(FACEBOOK_USER_AGENTS);
 
     try {
-        const { response } = await safeFetch(url, {
+        const { response, finalUrl } = await safeFetch(url, {
             signal,
             headers: {
                 "User-Agent": userAgent,
@@ -58,9 +58,11 @@ export async function fetchWithFacebookbot(url: string, signal?: AbortSignal): P
         }
 
         const html = await decodeResponse(response);
+        const normalizedInput = (() => { try { return new URL(url).toString(); } catch { return url; } })();
         return {
             success: true,
             html,
+            ...(finalUrl && finalUrl !== normalizedInput ? { resolvedUrl: finalUrl } : {}),
             strategy: "facebookbot",
         };
     } catch (error) {

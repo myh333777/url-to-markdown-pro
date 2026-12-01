@@ -44,7 +44,7 @@ export async function fetchWithGooglebot(url: string, signal?: AbortSignal): Pro
     const forwardedIP = getRandomItem(GOOGLE_IPS);
 
     try {
-        const { response } = await safeFetch(url, {
+        const { response, finalUrl } = await safeFetch(url, {
             signal,
             headers: {
                 "User-Agent": userAgent,
@@ -77,9 +77,11 @@ export async function fetchWithGooglebot(url: string, signal?: AbortSignal): Pro
         }
 
         const html = await decodeResponse(response);
+        const normalizedInput = (() => { try { return new URL(url).toString(); } catch { return url; } })();
         return {
             success: true,
             html,
+            ...(finalUrl && finalUrl !== normalizedInput ? { resolvedUrl: finalUrl } : {}),
             strategy: "googlebot",
         };
     } catch (error) {

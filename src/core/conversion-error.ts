@@ -28,7 +28,7 @@ function isPrivateHostname(hostname: string): boolean {
   }
   if (isPrivateIpv4(host)) return true;
   if (host === '::' || host === '::1') return true;
-  if (host.includes(':ffff:')) return true;
+  if (/^(?:(?:0*:){1,5}|::)ffff:/i.test(host)) return true;
   if (host.includes(':') && /^(?:fc|fd|fe8|fe9|fea|feb)/i.test(host.replace(/:/g, ''))) return true;
   return false;
 }
@@ -55,7 +55,7 @@ export function validateArticleUrl(value: string, base?: URL): URL {
 export function classifyConversionError(error: unknown): { status: number; code: string } {
   const message = error instanceof Error ? error.message : String(error);
   if (/^Invalid article URL/.test(message)) return { status: 400, code: 'INVALID_URL' };
-  if (/exceeds size limit|too large/i.test(message)) return { status: 413, code: 'CONTENT_TOO_LARGE' };
+  if (!/^All strategies failed/i.test(message) && /exceeds size limit|too large/i.test(message)) return { status: 413, code: 'CONTENT_TOO_LARGE' };
   if ((error instanceof Error && error.name === 'ContentQualityError') || /Extracted content failed quality check/.test(message)) {
     return { status: 422, code: 'CONTENT_QUALITY_FAILED' };
   }

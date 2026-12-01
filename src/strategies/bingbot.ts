@@ -37,7 +37,7 @@ export async function fetchWithBingbot(url: string, signal?: AbortSignal): Promi
     const forwardedIP = getRandomItem(BING_IPS);
 
     try {
-        const { response } = await safeFetch(url, {
+        const { response, finalUrl } = await safeFetch(url, {
             signal,
             headers: {
                 "User-Agent": userAgent,
@@ -70,9 +70,11 @@ export async function fetchWithBingbot(url: string, signal?: AbortSignal): Promi
         }
 
         const html = await decodeResponse(response);
+        const normalizedInput = (() => { try { return new URL(url).toString(); } catch { return url; } })();
         return {
             success: true,
             html,
+            ...(finalUrl && finalUrl !== normalizedInput ? { resolvedUrl: finalUrl } : {}),
             strategy: "bingbot",
         };
     } catch (error) {
