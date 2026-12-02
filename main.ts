@@ -142,8 +142,9 @@ Deno.serve(async (request: Request) => {
                 } catch (error) {
                     const message = error instanceof Error ? error.message : String(error);
                     const failure = classifyConversionError(error);
+                    const retryable = failure.status >= 500;
                     return new Response(
-                        JSON.stringify({ error: message, code: failure.code, providerHealth: providerHealth() }),
+                        JSON.stringify({ error: message, code: failure.code, retryable, providerHealth: providerHealth() }),
                         { status: failure.status, headers: addCorsHeaders(new Headers({ "content-type": "application/json", "cache-control": "no-store" })) }
                     );
                 }

@@ -15,8 +15,8 @@
     "defuddle/node": "npm:defuddle@0.19.13/node",
     "linkedom": "npm:linkedom@0.18.15",
     "readability": "npm:@mozilla/readability@0.5.0",
-    "turndown": "https://cdn.skypack.dev/turndown",
-    "turndownPluginGfm": "https://cdn.skypack.dev/turndown-plugin-gfm",
+    "turndown": "npm:turndown@7.2.0",
+    "turndownPluginGfm": "npm:turndown-plugin-gfm@1.0.2",
     "google-news-link-decode": "npm:google_news_link_decode",
     "strategies/": "./src/strategies/"
   },
